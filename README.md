@@ -1,6 +1,6 @@
 # checkmail
 
-A lightweight bulk email verification CLI.
+A lightweight bulk email verification CLI (works with `dnspython` or fallback `nslookup`).
 
 ## What it checks
 
@@ -17,6 +17,8 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
+
+> اگر نصب پکیج ممکن نبود، ابزار با `nslookup` هم تلاش می‌کند MX را پیدا کند.
 
 ## Usage
 

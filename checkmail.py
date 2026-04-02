@@ -16,6 +16,7 @@ import csv
 import re
 import smtplib
 import socket
+import subprocess
 from dataclasses import dataclass, asdict
 from email.utils import parseaddr
 from pathlib import Path
@@ -56,19 +57,47 @@ def extract_domain(email: str) -> str:
     return email.rsplit("@", 1)[1].strip().lower()
 
 
+def lookup_mx_with_nslookup(domain: str, timeout: float = 5.0) -> list[str]:
+    try:
+        proc = subprocess.run(
+            ["nslookup", "-type=mx", domain],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+    hosts: list[str] = []
+    for raw in (proc.stdout or "").splitlines():
+        line = raw.strip()
+        if "mail exchanger =" in line:
+            host = line.split("mail exchanger =", 1)[1].strip().rstrip(".")
+            if host:
+                hosts.append(host)
+    return hosts
+
+
 def lookup_mx(domain: str, timeout: float = 5.0) -> list[str]:
     if not domain:
         return []
-    if dns is None:
-        raise RuntimeError("dnspython_not_installed")
-    resolver = dns.resolver.Resolver(configure=True)
-    resolver.lifetime = timeout
-    answers = resolver.resolve(domain, "MX")
-    hosts: list[tuple[int, str]] = []
-    for ans in answers:
-        hosts.append((int(ans.preference), str(ans.exchange).rstrip(".")))
-    hosts.sort(key=lambda x: x[0])
-    return [h for _, h in hosts]
+
+    if dns is not None:
+        resolver = dns.resolver.Resolver(configure=True)
+        resolver.lifetime = timeout
+        answers = resolver.resolve(domain, "MX")
+        hosts: list[tuple[int, str]] = []
+        for ans in answers:
+            hosts.append((int(ans.preference), str(ans.exchange).rstrip(".")))
+        hosts.sort(key=lambda x: x[0])
+        return [h for _, h in hosts]
+
+    hosts = lookup_mx_with_nslookup(domain, timeout=timeout)
+    if hosts:
+        return hosts
+
+    raise RuntimeError("dns_lookup_unavailable")
 
 
 def smtp_probe(mx_hosts: list[str], recipient: str, helo: str, sender: str, timeout: float = 8.0) -> tuple[str, str]:
@@ -125,7 +154,7 @@ def verify_email(email: str, do_smtp: bool, helo: str, sender: str, dns_timeout:
     try:
         mx_hosts = lookup_mx(domain, timeout=dns_timeout)
     except Exception as err:  # DNS exceptions vary by resolver backend
-        details = "DNS lookup unavailable (install dnspython)" if "dnspython_not_installed" in str(err) else f"DNS lookup failed: {err}"
+        details = "DNS lookup unavailable (install dnspython or ensure nslookup exists)" if "dns_lookup_unavailable" in str(err) else f"DNS lookup failed: {err}"
         return VerificationResult(
             email=normalized,
             syntax_valid=True,
